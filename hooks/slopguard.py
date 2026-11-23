@@ -8,7 +8,9 @@ Claude 每说完一整轮, 扫一遍它这一轮的回复; 命中 AI 腔词库�
 词库就返回 {"decision": "block"} -- CC 会拦住这次停止: reason 作为
 一条 "Stop hook feedback" 进 Claude 的 context (只此一条、不带命令
 前缀, 已用随机串实测确认) 逼它用人话重说 / 把硬翻的专有名词改回
-英文; systemMessage 只显示给用户, 不进 Claude 的 context.
+英文; systemMessage 只显示给用户, 不进 Claude 的 context. 每次打回都往
+~/.claude/slopguard/hits.jsonl 追加一行 (时间, session, 命中的规则和片段,
+整条回复), 用来统计和淘汰不再命中的规则.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import os
 import random
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -149,9 +152,9 @@ def load_calque_templates() -> list[str]:
     return out
 
 
-def find_matches(text: str, patterns: list[str]) -> list[str]:
-    """逐条正则扫描 text, 返回去重后的命中片段 (保持出现顺序). 坏正则跳过."""
-    found: dict[str, None] = {}
+def scan(text: str, patterns: list[str]) -> list[tuple[str, str]]:
+    """逐条正则扫描 text, 返回 [(规则, 命中片段)] 去重保序. 坏正则跳过."""
+    found: dict[tuple[str, str], None] = {}
     for pat in patterns:
         try:
             regex = re.compile(pat)
@@ -160,25 +163,53 @@ def find_matches(text: str, patterns: list[str]) -> list[str]:
         for m in regex.finditer(text):
             frag = m.group(0)
             if frag:
-                found.setdefault(frag, None)
+                found.setdefault((pat, frag), None)
     return list(found)
+
+
+def find_matches(text: str, patterns: list[str]) -> list[str]:
+    """逐条正则扫描 text, 返回去重后的命中片段 (保持出现顺序). 坏正则跳过."""
+    return list(dict.fromkeys(frag for _, frag in scan(text, patterns)))
+
+
+def scan_calques(
+    text: str, calques: list[tuple[str, str]]
+) -> list[tuple[str, str, str]]:
+    """扫描 text, 返回 [(规则, 命中片段, 英文)] 去重保序. 坏正则跳过."""
+    return [(pat, frag, en) for pat, en in calques for _, frag in scan(text, [pat])]
 
 
 def find_calque_matches(
     text: str, calques: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:
     """扫描 text, 返回 [(命中片段, 英文)] 去重保序. 坏正则跳过."""
-    found: dict[tuple[str, str], None] = {}
-    for pat, en in calques:
+    return list(dict.fromkeys((frag, en) for _, frag, en in scan_calques(text, calques)))
+
+
+# ---- 命中记录 ----
+
+def log_hit(payload: dict, text: str, hits: list[dict]) -> None:
+    """打回一次, 往 hits.jsonl 追加一行: 时间 (本地, 带时区), session, cwd,
+    transcript, 命中的规则和片段, 整条回复. 写不了就跳过, 不影响打回."""
+    record = {
+        "time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "session_id": payload.get("session_id"),
+        "cwd": payload.get("cwd"),
+        "transcript_path": payload.get("transcript_path"),
+        "hits": hits,
+        "message": text,
+    }
+    line = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        path = user_dir() / "hits.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            regex = re.compile(pat)
-        except re.error:
-            continue
-        for m in regex.finditer(text):
-            frag = m.group(0)
-            if frag:
-                found.setdefault((frag, en), None)
-    return list(found)
+            os.write(fd, line)  # 整行一次写入: 几个会话同时打回也不会把行写乱
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def build_reason(templates: list[str], words: list[str]) -> str:
@@ -221,10 +252,17 @@ def main() -> int:
         return 0
 
     ensure_user_files()
-    calque_hits = find_calque_matches(text, load_calques())
-    matches = find_matches(text, load_patterns())
+    calque_rules = scan_calques(text, load_calques())
+    slop_rules = scan(text, load_patterns())
+    calque_hits = list(dict.fromkeys((frag, en) for _, frag, en in calque_rules))
+    matches = list(dict.fromkeys(frag for _, frag in slop_rules))
     if not calque_hits and not matches:
         return 0
+    log_hit(payload, text, [
+        *({"kind": "calque", "rule": pat, "fragment": frag, "en": en}
+          for pat, frag, en in calque_rules),
+        *({"kind": "slop", "rule": pat, "fragment": frag} for pat, frag in slop_rules),
+    ])
 
     # 命中: 用 JSON 阻断这次停止.
     # - reason: 回注给 Claude 的提示词. 作为一条 "Stop hook feedback"

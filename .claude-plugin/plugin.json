@@ -1,7 +1,7 @@
 {
   "name": "slopguard",
   "description": "检测 Claude Code 输出里的 AI 腔和翻译腔,命中后自动打回纠正",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "author": {
     "name": "Youran"
   }

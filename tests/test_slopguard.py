@@ -163,7 +163,7 @@ def test_load_splits_calques_from_patterns(tmp_path, monkeypatch):
 
 # ---- find_calque_matches ----
 
-_ARM = r"(?<!手)(?<!机械)臂"
+_ARM = r"(?<!手)(?<!机械)(?<!左)(?<!右)臂"
 _CALQUES = [("闸门", "gate"), (_ARM, "arm")]
 
 
@@ -186,10 +186,11 @@ def test_calque_arm_hits():
     ]
 
 
-def test_calque_arm_excludes_shoubi_and_jixiebi():
-    # 只放过 手臂 / 机械臂
+def test_calque_arm_excludes_shoubi_jixiebi_zuobi_youbi():
+    # 只放过 手臂 / 机械臂 / 左臂 / 右臂
     assert slopguard.find_calque_matches("他抬起右手臂", _CALQUES) == []
     assert slopguard.find_calque_matches("机械臂已经就位", _CALQUES) == []
+    assert slopguard.find_calque_matches("左臂镜像成右臂", _CALQUES) == []
 
 
 def test_calque_skips_bad_regex():
@@ -286,3 +287,42 @@ def test_main_both_calque_and_slop(tmp_path, monkeypatch):
     assert "闸门" in result["reason"]
     assert "gate" in result["reason"]
     assert "稳稳托住" in result["reason"]
+
+
+# ---- 命中记录 ----
+
+def test_scan_returns_rule_and_fragment():
+    assert slopguard.scan("钉住了, 也钉在了这里", ["钉[在住]", "("]) == [
+        ("钉[在住]", "钉住"), ("钉[在住]", "钉在")
+    ]
+
+
+def test_main_logs_hit(tmp_path, monkeypatch):
+    udir = tmp_path / "userconf"
+    monkeypatch.setenv("SLOPGUARD_USER_DIR", str(udir))
+    text = "这个设计稳稳托住了全场, 闸门也开了"
+    _run_main(monkeypatch, {
+        "last_assistant_message": text,
+        "stop_hook_active": False,
+        "session_id": "s1",
+        "cwd": "/w",
+        "transcript_path": "/t.jsonl",
+    })
+    lines = (udir / "hits.jsonl").read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]
+    assert len(records) == 1
+    r = records[0]
+    assert (r["session_id"], r["cwd"], r["transcript_path"], r["message"]) == (
+        "s1", "/w", "/t.jsonl", text
+    )
+    assert r["time"]
+    assert {"kind": "slop", "rule": "稳稳托住", "fragment": "稳稳托住"} in r["hits"]
+    assert {"kind": "calque", "rule": "闸门", "fragment": "闸门", "en": "gate"} in r["hits"]
+
+
+def test_main_logs_nothing_when_clean_or_retry(tmp_path, monkeypatch):
+    udir = tmp_path / "userconf"
+    monkeypatch.setenv("SLOPGUARD_USER_DIR", str(udir))
+    _run_main(monkeypatch, {"last_assistant_message": "一切正常", "stop_hook_active": False})
+    _run_main(monkeypatch, {"last_assistant_message": "稳稳托住", "stop_hook_active": True})
+    assert not (udir / "hits.jsonl").exists()
