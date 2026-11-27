@@ -132,17 +132,18 @@ def test_main_no_message_passes(tmp_path, monkeypatch):
     assert code == 0
 
 
-def test_main_creates_user_files(tmp_path, monkeypatch):
+def test_main_does_not_create_user_files(tmp_path, monkeypatch):
+    # 用户层文件可选: 不存在时只用默认词库, 也不自动生成空壳
     udir = tmp_path / "userconf"
     monkeypatch.setenv("SLOPGUARD_USER_DIR", str(udir))
-    _run_main(monkeypatch, {
-        "last_assistant_message": "正常的回答",
+    code, out, err = _run_main(monkeypatch, {
+        "last_assistant_message": "这个闸门稳稳托住了全场",
         "stop_hook_active": False,
     })
-    assert (udir / "patterns.yaml").exists()
-    assert (udir / "templates.yaml").exists()
-    assert not (udir / "patterns.txt").exists()
-    assert not (udir / "templates.txt").exists()
+    assert code == 0
+    assert json.loads(out)["decision"] == "block"
+    assert not (udir / "patterns.yaml").exists()
+    assert not (udir / "templates.yaml").exists()
 
 
 # ---- load_patterns / load_calques 分流 ----

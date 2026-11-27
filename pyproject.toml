@@ -1,6 +1,6 @@
 [project]
 name = "slopguard"
-version = "0.5.0"
+version = "0.5.1"
 description = "检测 Claude Code 输出里的 AI 腔和翻译腔,命中后打回纠正的 Claude Code 插件"
 requires-python = ">=3.9"
 dependencies = ["pyyaml"]

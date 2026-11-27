@@ -30,20 +30,6 @@ DATA_DIR = PLUGIN_ROOT / "data"
 DEFAULT_PATTERNS_FILE = DATA_DIR / "default-patterns.yaml"
 DEFAULT_TEMPLATES_FILE = DATA_DIR / "default-templates.yaml"
 
-USER_PATTERNS_HEADER = """\
-# slop: AI 腔正则 (Python re)
-# calque: 硬翻中文: 英文
-slop: []
-calque: {}
-"""
-
-USER_TEMPLATES_HEADER = """\
-# slop 模板用 {words}
-# calque 模板用 {words_cn} / {word_en}
-slop: []
-calque: []
-"""
-
 DEFAULT_CALQUE_TEMPLATE = (
     '说多少次了英文专有名词不硬翻为中文! "{words_cn}" '
     '在中文语境下从来不能表达这个意思! 就应该用 "{word_en}" 即便是在中文中!'
@@ -90,34 +76,14 @@ def as_calque_map(value) -> dict[str, str]:
     return out
 
 
-def ensure_user_file(path: Path, header: str) -> None:
-    """用户层文件不存在时, 创建一个带说明的空文件, 方便用户编辑."""
-    if path.exists():
-        return
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(header, encoding="utf-8")
-    except OSError:
-        pass
-
-
-def ensure_user_files() -> None:
-    """确保两个用户层配置文件都存在, 方便用户一次性发现和编辑."""
-    udir = user_dir()
-    ensure_user_file(udir / "patterns.yaml", USER_PATTERNS_HEADER)
-    ensure_user_file(udir / "templates.yaml", USER_TEMPLATES_HEADER)
-
-
 def _patterns_docs() -> list[dict]:
-    upath = user_dir() / "patterns.yaml"
-    ensure_user_file(upath, USER_PATTERNS_HEADER)
-    return [load_yaml(DEFAULT_PATTERNS_FILE), load_yaml(upath)]
+    """默认词库 + 用户词库 (可选, 不存在就当空的)."""
+    return [load_yaml(DEFAULT_PATTERNS_FILE), load_yaml(user_dir() / "patterns.yaml")]
 
 
 def _templates_docs() -> list[dict]:
-    upath = user_dir() / "templates.yaml"
-    ensure_user_file(upath, USER_TEMPLATES_HEADER)
-    return [load_yaml(DEFAULT_TEMPLATES_FILE), load_yaml(upath)]
+    """默认模板 + 用户模板 (可选, 不存在就当空的)."""
+    return [load_yaml(DEFAULT_TEMPLATES_FILE), load_yaml(user_dir() / "templates.yaml")]
 
 
 def load_patterns() -> list[str]:
@@ -251,7 +217,6 @@ def main() -> int:
     if not text:
         return 0
 
-    ensure_user_files()
     calque_rules = scan_calques(text, load_calques())
     slop_rules = scan(text, load_patterns())
     calque_hits = list(dict.fromkeys((frag, en) for _, frag, en in calque_rules))
